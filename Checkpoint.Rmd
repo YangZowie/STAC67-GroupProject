@@ -1,1 +1,27 @@
+---
+title: "STAC67 Group Project Checkpoint"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+library(ggplot2)
+
+wages <- read.csv("ontario_wages.csv")
+wages$sex <- factor(wages$sex)
+wages$language <- factor(wages$language)
+```
+
+## Research Question
+
+This project looks at how education, age, sex, and language are related to hourly wages in Ontario in 1994. We want to see how each of these factors is associated with wages when the other factors are held constant. We use multiple linear regression to examine these relationships and understand differences in hourly wages.
+
+## Data Description
+
+The dataset contains 3,987 observations of workers in Ontario from the 1994 Survey of Labour and Income Dynamics. The response variable is hourly wage, measured in dollars per hour. The predictors are education (years of schooling), age (years), sex (Female or Male), and language (English, French, or Other). There are no missing values in the dataset.
+
+## Descriptive Analysis
+
+## Initial Multiple Linear Regression
+
+## Residual Analysis
 
