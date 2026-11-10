@@ -1,0 +1,136 @@
+---
+title: "Project"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = FALSE,
+  warning = FALSE,
+  message = FALSE
+)
+library(ggplot2)
+library(dplyr)
+library(gridExtra)
+
+data <- read.csv("ontario_wages.csv")
+summary(data)
+
+data$sex <- as.factor(data$sex)
+data$language <- as.factor(data$language)
+
+summary(data[, c("wages", "education", "age")])
+sapply(data[, c("wages", "education", "age")], sd)
+table(data$sex)
+table(data$language)
+```
+In this report, we would like to analyze how are education, age, sex, and language associated with hourly wages among workers in Ontario in 1994?
+
+```{r}
+p1 <- ggplot(data, aes(x = wages)) +
+  geom_histogram(bins = 30, fill = "steelblue", color = "white") +
+  labs(title = "Distribution of Hourly Wages",
+       x = "Hourly wage ($)",
+       y = "Frequency") +
+  theme_minimal()
+
+summary_stats <- sapply(data[, c("wages", "education", "age")],
+                        function(x) c(
+                          Mean = mean(x, na.rm = TRUE),
+                          Median = median(x, na.rm = TRUE),
+                          SD = sd(x, na.rm = TRUE),
+                          Min = min(x, na.rm = TRUE),
+                          Max = max(x, na.rm = TRUE)
+                        ))
+p2 <- tableGrob(round(summary_stats, 2))
+
+grid.arrange(p1, p2, ncol = 2, widths = c(2, 1.5))
+```
+
+```{r, fig.width=6, fig.height=3, out.width="100%"}
+p1 <- ggplot(data, aes(x = education, y = wages)) +
+  geom_point(alpha = 0.3) +
+  geom_smooth(method = "lm") +
+  labs(x = "Education", y = "Wages") +
+  theme_minimal()
+p2 <- ggplot(data, aes(x = age, y = wages)) +
+  geom_point(alpha = 0.3) +
+  geom_smooth(method = "lm") +
+  labs(x = "Age", y = "Wages") +
+  theme_minimal()
+grid.arrange(p1, p2, ncol = 2)
+```
+
+```{r}
+p3 <- ggplot(data, aes(x = sex, y = wages)) +
+  geom_boxplot(fill = "steelblue") +
+  labs(title = "Hourly Wages by Sex",
+       x = "Sex",
+       y = "Hourly wage ($)") +
+  theme_minimal()
+p4 <- ggplot(data, aes(x = language, y = wages)) +
+  geom_boxplot(fill = "steelblue") +
+  labs(title = "Hourly Wages by Language",
+       x = "Language",
+       y = "Hourly wage ($)") +
+  theme_minimal()
+grid.arrange(p3, p4, ncol = 2)
+
+sex_count <- table(data$sex)
+sex_summary <- data.frame(
+  Sex = names(sex_count),
+  Count = as.numeric(sex_count),
+  Percentage = as.numeric(prop.table(sex_count) * 100)
+)
+sex_summary$Percentage <- round(sex_summary$Percentage, 2)
+sex_summary
+
+language_count <- table(data$language)
+language_summary <- data.frame(
+  Language = names(language_count),
+  Count = as.numeric(language_count),
+  Percentage = as.numeric(prop.table(language_count) * 100)
+)
+language_summary$Percentage <- round(language_summary$Percentage, 2)
+language_summary
+```
+
+The dataset contains 3,987 workers in Ontario in 1994. The hourly wages range from $2.30 to $49.92. The average hourly wage is $15.54, with a median of $14.13. The average education level is 13.34 years, while the average age is 37.1 years. The sample consists of 50.19% female worker and 49.81% male, 81.36% of them speak English, 6.5% speak French, and the rest of 12.14% speak the other language.
+
+```{r}
+model <- lm(wages ~ education + age + sex + language, data = data)
+summary(model)
+```
+By analyze the data, our first multiple linear regression is:
+
+$Wage_i$ = $\beta_0$ + $\beta_1Education$ + $\beta_2Age$ + $\beta_3Male$ + $\beta_4French$ + $\beta_5Other$ + $\varepsilon_i$
+
+$\beta_0$ is the expected wage for a female English-speaking worker when she is 0 years old and has zero years of education.But this is meaningless since a zero-year-old female would not make any wage, this is just an intercept.
+
+$\beta_1$ is the expected wage increase when the years of education increased by 1 year holding everything else constant. For every additional year of education, the predicted hourly wage increases by approximately $0.92, holding age, sex, and language constant.
+
+$\beta_2$ is the expected wage increase when the age increased by 1 year holding everything else constant. For every additional year of age, the predicted hourly wage increases by approximately $0.92, holding age, sex, and language constant.
+
+$\beta_3$ is the wage difference between male and female workers. Male workers are predicted to earn approximately $3.46 more per hour than female workers, holding education, age, and language constant.
+
+$\beta_4$ is the wage difference between French and English speakers. French speakers are predicted to earn approximately $0.015 less per hour than English speakers, holding education, age, and sex constant.
+
+$\beta_5$ is the wage difference between Other and English speakers. Other language speakers are predicted to earn approximately $0.14 more per hour than English speakers, holding education, age, and sex constant.
+```{r, fig.width=4, fig.height=3, out.width="60%"}
+plot(model, which = 1)
+```
+
+We can observe a curve, it implies the violation of linearity.
+
+For independence, since every data is collected independent, so independence is not violated.
+
+```{r, fig.width=4, fig.height=3, out.width="60%"}
+plot(model, which = 2)
+shapiro.test(residuals(model))
+```
+From the Q-Q plot, we can observe the the large deviation in the beginning and at the end, it indicates violation of normality. Also from the Shapiro-Wilk normaility test, p-value < 0.05, it's also the indication of the violation of normality. 
+```{r, fig.width=4, fig.height=3, out.width="60%"}
+plot(model, which = 3)
+```
+
+We can see there's upward slope, and a trumpet shape of data. It indicate the violation of equal variance. 
