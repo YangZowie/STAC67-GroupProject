@@ -1,5 +1,5 @@
 # Run from the repository root with Rscript figures/wages.R
-w <- read.csv("ontario_wages.csv")
+w <- read.csv("data/ontario_wages.csv")
 stopifnot(nrow(w) == 3987, all(complete.cases(w)), all(w$wages > 0))
 w$E <- w$education - mean(w$education)
 w$A <- w$age - mean(w$age)

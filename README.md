@@ -1,6 +1,6 @@
 # Hourly wages in Ontario, 1994
 
-**STAC67 · Fall 2026 · Group 2** &nbsp; | &nbsp; [Full report (PDF)](Ontario_Wages_2_project.pdf) · [R Markdown](Ontario_Wages_2_project.Rmd) · [Data](ontario_wages.csv)
+**STAC67 · Fall 2026 · Group 2** &nbsp; | &nbsp; [Full report (PDF)](Ontario_Wages_Report.pdf) · [R Markdown](Ontario_Wages_Analysis.Rmd) · [Data](data/ontario_wages.csv)
 
 How did the hourly wage gap between men and women vary with schooling and age? Across **3,987 Ontario workers**, the fitted gap narrowed with more schooling and widened with age. At the sample averages of 37.1 years of age and 13.34 years of education, the model estimated **24.83% higher hourly wages for men** (95% confidence interval 21.82%–27.91%).
 
@@ -35,14 +35,11 @@ Run `Rscript figures/wages.R` from the repository root with base R. The [script]
 <details>
 <summary>Render the full analysis in RStudio</summary>
 
-Run the following in R from the repository root. The HTML version uses the same source as the [submitted PDF](Ontario_Wages_2_project.pdf).
+Run the following in R from the repository root. The HTML version uses the same source as the [submitted PDF](Ontario_Wages_Report.pdf).
 
 ```r
 install.packages(c("rmarkdown", "knitr", "ggplot2", "MASS", "dplyr", "gridExtra", "car"))
-rmarkdown::render("Ontario_Wages_2_project.Rmd", output_format = "html_document")
+rmarkdown::render("Ontario_Wages_Analysis.Rmd", output_format = "html_document")
 ```
 
 </details>
-
-[Earlier drafts and checkpoint materials](archive/)
-

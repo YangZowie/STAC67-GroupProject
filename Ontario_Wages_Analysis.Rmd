@@ -23,7 +23,7 @@ library(gridExtra)
 library(car)
 library(knitr)
 
-wages <- read.csv("ontario_wages.csv")
+wages <- read.csv("data/ontario_wages.csv")
 wages$sex <- factor(wages$sex)
 wages$language <- factor(wages$language)
 
