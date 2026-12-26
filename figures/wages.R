@@ -1,4 +1,4 @@
-# Run from the repository root with Rscript figures/wages.R
+# Model 6 from the report. Run from the project root.
 w <- read.csv("data/ontario_wages.csv")
 stopifnot(nrow(w) == 3987, all(complete.cases(w)), all(w$wages > 0))
 w$E <- w$education - mean(w$education)
@@ -8,6 +8,8 @@ fit <- lm(log(wages) ~ E + A + M + I(E^2) + I(A^2) + E:M + A:M, data = w)
 print(summary(fit)$adj.r.squared)
 print(anova(fit, update(fit, . ~ . + language)))
 print(100 * expm1(c(coef(fit)["M"], confint(fit)["M", ])))
+
+# Same example as the report: age 40, 16 years of schooling.
 profiles <- data.frame(E = 16 - mean(w$education), A = 40 - mean(w$age), M = 0:1)
 for (type in c("confidence", "prediction"))
   print(exp(predict(fit, profiles, interval = type)))
@@ -28,6 +30,7 @@ panel <- function(x, school, title, subtitle, ticks) {
   mtext(subtitle, 3, line = .8, adj = 0, col = "#455D74", cex = .92)
   mtext(if (school) "Years of education" else "Age (years)", 1, line = 2, cex = .96)
   for (i in 1:2) {
+    # Zero means the sample average after centering.
     d <- data.frame(E = if (school) x - mean(w$education) else 0,
                     A = if (school) 0 else x - mean(w$age), M = i - 1)
     p <- exp(predict(fit, d, interval = "confidence"))
