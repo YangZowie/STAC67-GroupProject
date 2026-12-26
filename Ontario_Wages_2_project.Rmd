@@ -1,0 +1,607 @@
+---
+title: 'Hourly Wages in Ontario (1994): Multiple Linear Regression
+  Analysis'
+author: "Ontario Wages 2"
+output:
+  pdf_document: default
+  html_document:
+    number_sections: true
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = FALSE,
+  message = FALSE,
+  warning = FALSE,
+  fig.align = "center"
+)
+
+library(ggplot2)
+library(MASS)
+library(dplyr)
+library(gridExtra)
+library(car)
+library(knitr)
+
+wages <- read.csv("ontario_wages.csv")
+wages$sex <- factor(wages$sex)
+wages$language <- factor(wages$language)
+
+wages$Education_c <- wages$education - mean(wages$education, na.rm = TRUE)
+wages$Age_c <- wages$age - mean(wages$age, na.rm = TRUE)
+wages$Male <- ifelse(wages$sex == "Male", 1, 0)
+```
+
+# Question
+
+This project investigates how **education**, **age**, **sex**, and **primary language** are associated with hourly wages among workers in Ontario in 1994, and how each predictor relates to wages when the remaining factors are held constant. \
+We use multiple linear regression on a sample of $n = 3,987$ Ontario workers to examine the returns to schooling and labour-market experience, and to test whether those returns differ between male and female workers, and evaluate whether linguistic background is associated with wage differences.\
+It is important to understand the relationship because hourly wages reflect both human-capital accumulation and structural equity in the labour market. Identifying whether wage disparities persist across sex or language groups at comparable ages and education levels provides empirical evidence for evaluating pay equity, educational investment, and workforce policy.
+
+# Description
+
+We examine only the variables used in our modeling: the response variable (`wages`, in dollars per hour) and the four candidate predictors (`education` in years, `age` in years, `sex`, and `language`). The dataset contains $3,987$ complete observations with no missing values.
+
+## Summary Statistics and Distributions
+
+Hourly wages range from $\$2.30$ to $\$49.92$, with a mean of $\$15.54$ ($\text{SD} = \$7.87$) and a median of $\$14.13$. Because the mean exceeds the median and the histogram displays a pronounced right tail, hourly wages are clearly right-skewed. The majority of the wages lie between $\$6$ to $\$25$, with the modal bin at $\$6$–$\$7.50$, containing the highest frequency (over 500 workers). Education averages $13.34$ years ($\text{SD} = 3.04$, range $0$ to $20$), and age averages $37.10$ years ($\text{SD} = 12.14$, range $16$ to $69$). The sample is nearly balanced by sex ($50.19\%$ Female, $49.81\%$ Male), while English is the predominant language ($81.36\%$), followed by Other ($12.14\%$) and French ($6.50\%$).
+
+```{r, fig.width=11, fig.height=5.5}
+tbl_theme <- ttheme_minimal(
+  base_size = 9,
+  padding = unit(c(3, 3), "mm")
+)
+
+data_hist <- ggplot(wages, aes(x = wages)) +
+  geom_histogram(bins = 30, fill = "steelblue", color = "white") +
+  labs(
+    title = "Distribution of Hourly Wages ($)",
+    x = "Hourly Wage ($)",
+    y = "Frequency"
+  ) +
+  theme_minimal()
+
+summary_stats <- sapply(
+  wages[, c("wages", "education", "age")],
+  function(x) c(
+    Mean = mean(x, na.rm = TRUE),
+    Median = median(x, na.rm = TRUE),
+    SD = sd(x, na.rm = TRUE),
+    Min = min(x, na.rm = TRUE),
+    Max = max(x, na.rm = TRUE)
+  )
+)
+summary_stats_table <- tableGrob(round(summary_stats, 2), theme = tbl_theme)
+
+sex_number <- table(wages$sex)
+sex_summary <- data.frame(
+  Sex = names(sex_number),
+  Count = as.numeric(sex_number),
+  Percent = round(as.numeric(prop.table(sex_number) * 100), 2),
+  Mean = round(as.numeric(tapply(wages$wages, wages$sex, mean)[names(sex_number)]), 2),
+  Median = round(as.numeric(tapply(wages$wages, wages$sex, median)[names(sex_number)]), 2)
+)
+
+language_number <- table(wages$language)
+language_summary <- data.frame(
+  Language = names(language_number),
+  Count = as.numeric(language_number),
+  Percent = round(as.numeric(prop.table(language_number) * 100), 2),
+  Mean = round(as.numeric(tapply(wages$wages, wages$language, mean)[names(language_number)]), 2),
+  Median = round(as.numeric(tapply(wages$wages, wages$language, median)[names(language_number)]), 2)
+)
+
+sex_table <- tableGrob(sex_summary, theme = tbl_theme)
+language_table <- tableGrob(language_summary, theme = tbl_theme)
+combined_tables <- arrangeGrob(summary_stats_table, sex_table, language_table, ncol = 1)
+
+grid.arrange(data_hist, combined_tables, ncol = 2, widths = c(1, 1.15))
+```
+
+## Correlations Between Variables
+
+```{r}
+wages$log_wages <- log(wages$wages)
+
+cor_vars <- wages[, c("wages", "log_wages", "education", "age")]
+colnames(cor_vars) <- c("Hourly Wages", "Log(Wages)", "Education (Years)", "Age (Years)")
+cor_mat <- round(cor(cor_vars), 4)
+
+kable(
+  cor_mat,
+  caption = "Correlations Between Variables"
+)
+```
+
+When we examine the correlations between variables, we can observe the following patternss:
+
+1. **Wages and Education ($r = 0.3059$; $r = 0.2806$ on the log scale):** The higher year of education is moderately and positively associated with higher hourly wages.
+2. **Wages and Age ($r = 0.3596$; $r = 0.3933$ on the log scale):** Older workers tend to earn higher wages on average, there exists a stronger linear correlation once wages are log-transformed.
+3. **Education and Age ($r = -0.1063$):** There is a mild negative correlation between age and education: younger Ontario workers slightly have more years of formal schooling than older workers. Because $|r| = 0.1063$ is small, raw linear collinearity between `education` and `age` is minimal.
+
+## Scatterplots, Boxplots, and Unusual Cases
+
+```{r, fig.width=12, fig.height=4.8}
+edu_plot <- ggplot(wages, aes(x = education, y = wages)) +
+  geom_point(alpha = 0.25) +
+  geom_smooth(method = "lm", se = TRUE, colour = "blue") +
+  geom_smooth(method = "loess", se = FALSE, colour = "orange") +
+  labs(
+    title = "Hourly Wages vs. Education",
+    subtitle = paste0("r = ", round(cor(wages$wages, wages$education), 2), " (Blue: OLS, Red: LOESS)"),
+    x = "Years of Education",
+    y = "Hourly Wage ($)"
+  ) +
+  theme_minimal()
+
+age_plot <- ggplot(wages, aes(x = age, y = wages)) +
+  geom_point(alpha = 0.25) +
+  geom_smooth(method = "lm", se = TRUE, colour = "blue") +
+  geom_smooth(method = "loess", se = FALSE, colour = "orange") +
+  labs(
+    title = "Hourly Wages vs. Age",
+    subtitle = paste0("r = ", round(cor(wages$wages, wages$age), 2), " (Blue: OLS, Red: LOESS)"),
+    x = "Age (years)",
+    y = "Hourly Wage ($)"
+  ) +
+  theme_minimal()
+
+grid.arrange(edu_plot, age_plot, ncol = 2)
+```
+
+```{r, fig.width=12, fig.height=4.5}
+sex_box <- ggplot(wages, aes(x = sex, y = wages, fill = sex)) +
+  geom_boxplot(alpha = 0.7, outlier.alpha = 0.3) +
+  labs(
+    title = "Hourly Wages by Sex",
+    x = "Sex",
+    y = "Hourly Wage ($)"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "none")
+
+language_box <- ggplot(wages, aes(x = language, y = wages, fill = language)) +
+  geom_boxplot(alpha = 0.7, outlier.alpha = 0.3) +
+  labs(
+    title = "Hourly Wages by Primary Language",
+    x = "Primary Language",
+    y = "Hourly Wage ($)"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "none")
+
+grid.arrange(sex_box, language_box, ncol = 2)
+```
+
+* **Visual Patterns (LOESS vs. Linear Fit):** 
+  1. The LOESS curve for `education` bends upward at higher years of schooling, motivating a check for quadratic curvature in education. 
+  2. The LOESS curve for `age` rises sharply through young people, flattens around ages $45$–$50$, and declines slightly afterward, motivating a quadratic age term.
+  3. The boxplots show noticeably higher median and mean wages for Male workers (median $\$16.20$, mean $\$17.24$) than for Female workers (median $\$12.29$, mean $\$13.85$).
+  4. The distributions across `English`, `French`, and `Other` overlap substantially.
+
+* **Unusual Cases and Data Issues:** 
+  1. Several workers earn close to the top of the scale ($\$45$–$\$49.92$/hr), creating upper-tail outliers in the boxplots. 
+  2. A small number of observations record $0$ years of formal education, so we check leverage ($h_{ii}$) and Cook's distance during model validation to verify that extreme values do not unduly influence the fit.
+
+# Model
+
+To address our research question, we formulate our multiple linear regression models in matrix notation $Y = X\beta + \epsilon$, where $Y$ is the $n \times 1$ response vector, $X$ is the $n \times p$ design matrix of full column rank, $E(\epsilon) = 0$, and $\sigma^2\{\epsilon\} = \sigma^2 I$ (with $\epsilon \sim N(0, \sigma^2 I)$ for exact $t$- and $F$-inference).
+
+## Why We Center Age and Education
+
+Before fitting polynomial and interaction models, we mean-center both continuous predictors:
+$$Education_c = \text{education} - \overline{\text{education}} \quad (\overline{\text{education}} = 13.34), \qquad Age_c = \text{age} - \overline{\text{age}} \quad (\overline{\text{age}} = 37.10),$$
+and define the indicator variable $Male = 1$ for male workers and $Male = 0$ for female workers.
+
+Centering `age` and `education` preserves the column space $C(X)$ and orthogonal projection $\hat{Y} = HY$ (leaving $R^2$, fitted values, residuals, and overall $F$-statistics unchanged) while providing two key statistical benefits:
+
+1. **Preventing Near-Singularity of $X'X$ (Structural Multicollinearity):** When raw `age` and `age^2` (or raw `education` and `education * Male`) are entered together, the columns of $X$ are strongly correlated purely because all ages are positive ($16$ to $69$), making $X'X$ poorly conditioned and inflating $\text{Var}(\hat{\beta}_k) = \sigma^2 [(X'X)^{-1}]_{kk}$. Subtracting the sample mean makes the linear term symmetric around zero, dramatically reducing Variance Inflation Factors (VIFs).
+2. **Meaningful Intercept and Main-Effect Interpretation:** Without centering, the intercept ($\beta_0$) and the main effect of $Male$ ($\beta_3$) represent expected log-wages and the gender gap for a $0$-year-old worker with $0$ years of education—an impossible extrapolation outside the scope of the data. With centered predictors, $\beta_0$ and $\beta_3$ directly measure expected log-wages and the gender wage gap for an average Ontario worker ($37.10$ years old with $13.34$ years of education).
+
+## Response Transformation (Box-Cox Analysis)
+
+Fitting the full specification on original `wages` (wages ~ Education_c + Age_c + Male + I(Education_c^2) + I(Age_c^2) + Education_c:Male + Age_c:Male + language) produces right-skewed residuals and severe heteroscedasticity (confirmed by a Brown–Forsythe test splitting at the median fitted value: $t_{BF} = -15.55, p < 2.2 \times 10^{-16}$). We apply the Box-Cox transformation $Y^{(\lambda)}$ to stabilize error variance and improve normality.
+
+```{r, fig.width=8, fig.height=4}
+original_model <- lm(
+  wages ~ Education_c + Age_c + Male + I(Education_c^2) + I(Age_c^2) +
+    Education_c:Male + Age_c:Male + language,
+  data = wages
+)
+
+bc <- boxcox(original_model, lambda = seq(-0.5, 1, by = 0.01), plotit = FALSE)
+bc_df <- data.frame(lambda = bc$x, loglik = bc$y)
+best_lambda <- bc_df$lambda[which.max(bc_df$loglik)]
+ci_cutoff <- max(bc_df$loglik) - 0.5 * qchisq(0.95, df = 1)
+ci_bounds <- range(bc_df$lambda[bc_df$loglik >= ci_cutoff])
+
+ggplot(bc_df, aes(x = lambda, y = loglik)) +
+  geom_line() +
+  geom_vline(xintercept = best_lambda, color = "steelblue") +
+  geom_vline(xintercept = ci_bounds, linetype = "dashed", color = "steelblue") +
+  annotate(
+    "text",
+    x = best_lambda,
+    y = max(bc_df$loglik),
+    label = paste0("Best lambda = ", round(best_lambda, 3))
+  ) +
+  labs(
+    title = "Box-Cox Log-Likelihood for Hourly Wages",
+    x = expression(lambda),
+    y = " Log-Likelihood"
+  ) +
+  theme_minimal()
+```
+
+The maximum-likelihood estimate is $\hat{\lambda} = `r round(best_lambda, 3)`$, it is very close to $\lambda = 0$. Therefore, we adopt the log transformation $\log(\text{wages})$, which improves residual normality and equal variance.
+
+## Candidate Model Specifications
+
+Starting from an additive log-linear baseline, we formulate a sequence of nested candidate models motivated by the LOESS plots:
+
+* **Model 1 (Main Effects):** $\log(\text{wages}) = \beta_0 + \beta_1 Education_c + \beta_2 Age_c + \beta_3 Male + \text{language} + \varepsilon$
+* **Model 2 (+ Quadratic Age):** Adds $Age_c^2$ to capture diminishing returns to experience and mid-career wage peaking.
+* **Model 3 (+ Education $\times$ Male):** Adds $(Education_c \times Male)$ to test whether returns to an extra year of schooling differ between men and women.
+* **Model 4 (+ Age $\times$ Male):** Adds $(Age_c \times Male)$ to test whether life-cycle wage growth profiles diverge by sex.
+* **Model 5 (+ Quadratic Education, Full Model):** Adds $Education_c^2$ to allow non-linear (accelerating) returns to higher education credentials.
+* **Model 6 (Final Model, Drop Language):** Removes `language` from Model 5, yielding ($p = 8$ parameters):
+  $$\begin{aligned}
+  \log(\text{wages}) &= \beta_0 + \beta_1 Education_c + \beta_2 Age_c + \beta_3 Male + \beta_4 Education_c^2 + \beta_5 Age_c^2 \\
+  &\quad + \beta_6 (Education_c \times Male) + \beta_7 (Age_c \times Male) + \varepsilon
+  \end{aligned}$$
+
+# Selection
+
+We evaluate the candidate models using Adjusted $R^2$ ($R_a^2$), $C_p$, AIC, BIC, PRESS, automated `step()` selection, and nested **partial $F$-tests**.
+
+```{r}
+m1 <- lm(log(wages) ~ Education_c + Age_c + Male + language, data = wages)
+m2 <- lm(log(wages) ~ Education_c + Age_c + Male + I(Age_c^2) + language, data = wages)
+m3 <- lm(log(wages) ~ Education_c + Age_c + Male + I(Age_c^2) + Education_c:Male + language, data = wages)
+m4 <- lm(log(wages) ~ Education_c + Age_c + Male + I(Age_c^2) + Education_c:Male + Age_c:Male + language, data = wages)
+m5 <- lm(log(wages) ~ Education_c + Age_c + Male + I(Education_c^2) + I(Age_c^2) + Education_c:Male + Age_c:Male + language, data = wages)
+m6 <- lm(log(wages) ~ Education_c + Age_c + Male + I(Education_c^2) + I(Age_c^2) + Education_c:Male + Age_c:Male, data = wages)
+
+press_calculation <- function(mod) {
+  sum((resid(mod) / (1 - hatvalues(mod)))^2)
+}
+n <- nrow(wages)
+cp_calculation <- function(mod) {
+  sse <- sum(resid(mod)^2)
+  p <- length(coef(mod))
+  sse / summary(m5)$sigma^2 - (n - 2 * p)
+}
+cand_models <- list(
+  "M1: Main Effects" = m1,
+  "M2: + Age_c^2" = m2,
+  "M3: + Education_c x Male" = m3,
+  "M4: + Age_c x Male" = m4,
+  "M5: + Education_c^2 (Full)" = m5,
+  "M6: Drop Language (Final)" = m6
+)
+selection_df <- data.frame(
+  Model = names(cand_models),
+  `Res. Df` = sapply(cand_models, df.residual),
+  `Adj. R2` = round(sapply(cand_models, function(m) summary(m)$adj.r.squared), 4),
+  `Cp` = round(sapply(cand_models, cp_calculation), 2),
+  AIC = round(sapply(cand_models, AIC), 1),
+  BIC = round(sapply(cand_models, BIC), 1),
+  PRESS = round(sapply(cand_models, press_calculation), 2)
+)
+kable(selection_df, align = c("l", "c", "c", "c", "c", "c", "c"), row.names = FALSE,
+      caption = "Model Selection Criteria Across Candidate Log-Wage Models")
+```
+
+## Partial F-Tests
+
+Because `language` is a categorical factor with three levels (`English`, `French`, `Other`), testing whether `language` belongs in the model requires a **partial $F$-test** comparing Model 6 against Model 5, testing $H_0: \beta_{\text{French}} = \beta_{\text{Other}} = 0$ simultaneously ($\Delta \text{df} = 2$). We also conduct sequential partial $F$-tests across Models 1 through 5 to verify each higher-order and interaction term.
+
+```{r}
+seq_anova <- anova(m1, m2, m3, m4, m5)
+model_table <- data.frame(
+  Comparison = c(
+    "M1 -> M2 (Add Age_c^2)",
+    "M2 -> M3 (Add Education_c x Male)",
+    "M3 -> M4 (Add Age_c x Male)",
+    "M4 -> M5 (Add Education_c^2)"
+  ),
+  `Df Diff` = seq_anova$Df[-1],
+  `Sum of Sq` = round(seq_anova$`Sum of Sq`[-1], 3),
+  `F-statistic` = round(seq_anova$F[-1], 2),
+  `p-value` = format.pval(seq_anova$`Pr(>F)`[-1], digits = 3, eps = 2.2e-16),
+  check.names = FALSE
+)
+
+kable(model_table, align = c("l", "c", "c", "c", "c"), row.names = FALSE,
+      caption = "Sequential Partial F-Tests for Higher-Order and Interaction Terms")
+
+lang_anova <- anova(m6, m5)
+language_comparison_table <- data.frame(
+  Comparison = "M6 vs. M5 (Drop Language: French & Other)",
+  `Res. Df (Red / Full)` = paste0(lang_anova$Res.Df[1], " / ", lang_anova$Res.Df[2]),
+  `Df Diff` = lang_anova$Df[2],
+  `Sum of Sq` = round(lang_anova$`Sum of Sq`[2], 4),
+  `F-statistic` = round(lang_anova$F[2], 4),
+  `p-value` = round(lang_anova$`Pr(>F)`[2], 4),
+  check.names = FALSE
+)
+
+kable(language_comparison_table, align = c("l", "c", "c", "c", "c", "c"), row.names = FALSE,
+      caption = "Joint Partial F-Test for Removing Language from the Full Model")
+```
+
+* **Sequential Additions (`M1` $\to$ `M5`):** Every higher-order and interaction term yields a highly significant partial $F$-statistic ($p < 0.05$): adding $Age_c^2$ produces the largest improvement ($F = 468.05, p < 2.2 \times 10^{-16}$), followed by $Age_c \times Male$ ($F = 50.76, p = 1.23 \times 10^{-12}$), $Education_c \times Male$ ($F = 25.99, p = 3.59 \times 10^{-7}$), and $Education_c^2$ ($F = 17.11, p = 3.59 \times 10^{-5}$).
+* **Dropping `language` (`M6` vs. `M5`):** The joint partial $F$-test gives $F(2, 3977) = 0.2963$ with $p = 0.7436 > 0.05$. We fail to reject $H_0$: after controlling for education, age, and sex, primary language has no statistically significant effect on hourly wages.
+
+```{r, include=FALSE}
+step_aic <- step(m5, direction = "both", trace = 0)
+step_bic <- step(m5, direction = "both", k = log(nrow(wages)), trace = 0)
+```
+
+Running `step()` under both AIC ($k = 2$) and BIC ($k = \log(n)$) eliminates `language` and retains all remaining terms, converging on **Model 6** (`r deparse(formula(step_aic))`). Model 6 achieves the highest $R_a^2$ ($0.3938$), lowest AIC ($3855.5$), lowest BIC ($3912.1$), lowest PRESS ($613.67$), and $C_p = 6.598$, which is close to the number of regression parameters ($p=8$) .
+
+Therefore, we adopt the final model:
+$$\begin{aligned}
+\log(\text{wages}) &= \beta_0 + \beta_1 Education_c + \beta_2 Age_c + \beta_3 Male + \beta_4 Education_c^2 + \beta_5 Age_c^2 \\
+&\quad + \beta_6 (Education_c \times Male) + \beta_7 (Age_c \times Male) + \varepsilon
+\end{aligned}$$
+
+# Validation
+
+Since the true values of the regression coefficients $\beta$ are unknown, the true errors $\epsilon=Y-X\beta$ cannot be directly observed. Therefore, we use the residuals $e=Y-X\hat{\beta}$ to assess the four **LINE** regression assumptions. To examine the residuals on a common scale, we use semistudentized residuals:
+
+$$e_i^*=\frac{e_i}{\hat{\sigma}}, \qquad \hat{\sigma}=\sqrt{MSE}.$$
+
+These residuals are then used in diagnostic plots to assess whether the regression assumptions are reasonable.
+
+## Residual Diagnostics (L, I, N, E)
+
+```{r, fig.width=11, fig.height=8}
+sigma_hat <- summary(m6)$sigma
+
+diag_df <- data.frame(
+  fitted = fitted(m6),
+  raw_resid = resid(m6),
+  semi_resid = resid(m6) / sigma_hat,
+  std_resid = rstandard(m6),
+  leverage = hatvalues(m6),
+  cooks = cooks.distance(m6)
+)
+
+med_fit <- median(diag_df$fitted)
+g1 <- diag_df$raw_resid[diag_df$fitted <= med_fit]
+g2 <- diag_df$raw_resid[diag_df$fitted > med_fit]
+d1 <- abs(g1 - median(g1))
+d2 <- abs(g2 - median(g2))
+bf_test <- t.test(d1, d2, var.equal = TRUE)
+
+res_vs_fit <- ggplot(diag_df, aes(x = fitted, y = semi_resid)) +
+  geom_point(alpha = 0.2, size = 1) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "red") +
+  geom_smooth(method = "loess", se = FALSE, color = "blue", linewidth = 0.8) +
+  labs(
+    title = "1. Semistudentized Residuals vs. Fitted (L & E)",
+    x = "Fitted Log(Hourly Wage)",
+    y = expression(paste("Semistudentized Residuals (", e[i]^"*", ")"))
+  ) +
+  theme_minimal()
+
+qq_plot <- ggplot(diag_df, aes(sample = semi_resid)) +
+  stat_qq(alpha = 0.2, size = 1) +
+  stat_qq_line(color = "red", linewidth = 0.8) +
+  labs(
+    title = "2. Normal Q-Q Plot (Normality)",
+    x = "Theoretical Normal Quantiles",
+    y = expression(paste("Semistudentized Residuals (", e[i]^"*", ")"))
+  ) +
+  theme_minimal()
+
+hist_nor <- ggplot(diag_df, aes(x = semi_resid)) +
+  geom_histogram(aes(y = after_stat(density)), bins = 35, fill = "steelblue", color = "white", alpha = 0.85) +
+  stat_function(fun = dnorm, args = list(mean = 0, sd = 1), color = "red", linewidth = 0.9) +
+  labs(
+    title = "3. Histogram of Semistudentized Residuals (Normality)",
+    x = expression(paste("Semistudentized Residuals (", e[i]^"*", ")")),
+    y = "Density"
+  ) +
+  theme_minimal()
+
+lev_vs_res <- ggplot(diag_df, aes(x = leverage, y = std_resid)) +
+  geom_point(alpha = 0.25, size = 1) +
+  geom_hline(yintercept = c(-3, 0, 3), linetype = "dashed", color = "darkgray") +
+  geom_vline(xintercept = 3 * length(coef(m6)) / nrow(wages), linetype = "dotted", color = "red") +
+  labs(
+    title = "4. Standardized Residuals vs. Leverage (Unusual Cases)",
+    x = "Leverage (Hat Values h_ii)",
+    y = "Standardized Residuals (r_i)"
+  ) +
+  theme_minimal()
+
+grid.arrange(res_vs_fit, qq_plot, hist_nor, lev_vs_res, ncol = 2)
+```
+
+* **Linearity (L):** The residuals are scattered around zero, and the blue LOESS curve remains relatively flat. This suggests that the quadratic terms for age and education adequately capture the nonlinear relationships in the data.
+* **Independence (I):** The data are collected from different workers. However, we do not have enough information about the sampling process to determine whether the errors are independent.
+* **Normality (N):** The Normal Q-Q plot and histogram show that the residuals are approximately normally distributed, with some deviations in the tails. Given the large sample size ($n=3987$), these deviations are unlikely to seriously affect the reliability of coefficient tests and confidence intervals, although prediction intervals may still be affected.
+* **Equal Variance (E):** The log transformation improves the constant variance assumption, as the Brown-Forsythe test statistic changes from $-15.55$ to $-2.91$. The residual plot also shows a more consistent spread across fitted values. However, the test remains statistically significant ($p=0.0036<0.05$), suggesting that some unequal variance remains after the transformation.
+
+## Unusual Cases, Influence, and Sensitivity Check
+
+```{r}
+p_params <- length(coef(m6))
+df_res <- df.residual(m6)
+lev_cutoff <- 2 * p_params / nrow(wages)
+max_cooks <- max(diag_df$cooks)
+cooks_cdf <- pf(max_cooks, df1 = p_params, df2 = df_res)
+cooks_pct <- cooks_cdf * 100
+f_01 <- qf(0.01, df1 = p_params, df2 = df_res)
+
+unusual_summary <- data.frame(
+  Diagnostic = c(
+    "Standardized Residuals |r_i| > 3",
+    "High Leverage (h_ii > 2p/n)",
+    "Maximum Cook's Distance"
+  ),
+  Threshold = c("|r_i| > 3.00", paste0("h_ii > ", round(lev_cutoff, 5)), paste0("F(0.01; ", p_params, ", ", df_res, ") = ", round(f_01, 5))),
+  Observed = c(
+    paste0(sum(abs(diag_df$std_resid) > 3), " cases (0.85%)"),
+    paste0(sum(diag_df$leverage > lev_cutoff), " cases (max = ", round(max(diag_df$leverage), 4), ")"),
+    paste0("max D_i = ", round(max_cooks, 5), " (F-CDF = ", signif(cooks_cdf, 3), ", ", signif(cooks_pct, 3), "th pct)")
+  )
+)
+
+kable(unusual_summary, align = c("l", "c", "c"),
+      caption = "Summary of Outliers, Leverage, and Influence Diagnostics for Final Model")
+
+m6_clean <- lm(
+  log(wages) ~ Education_c + Age_c + Male + I(Education_c^2) + I(Age_c^2) + Education_c:Male + Age_c:Male,
+  data = wages[abs(diag_df$std_resid) <= 3, ]
+)
+```
+
+Among the 3,987 workers, 34 (0.85%) have standardized residuals greater than 3 in absolute value. Some workers with zero years of education also have relatively high leverage. However, the maximum Cook's distance is 0.0262, which is well below the first percentile (0.2057) of the reference $F(8,3979)$ distribution. Based on this comparison, none of the observations appear to be highly influential.
+
+
+After removing the 34 observations with large residuals and refitting Model 6, the estimated coefficients change only slightly. For example, $\hat{\beta}_1$ changes from 0.0568 to 0.0575, $\hat{\beta}_2$ from 0.0164 to 0.0167, and $\hat{\beta}_3$ from 0.2218 to 0.2322. This suggests that our main findings are not strongly affected by these unusual observations.
+
+## Multicollinearity Check (VIF Before vs. After Centering)
+
+```{r}
+m6_uncentered <- lm(
+  log(wages) ~ education + age + Male + I(education^2) + I(age^2) + education:Male + age:Male,
+  data = wages
+)
+
+vif_unc <- vif(m6_uncentered)
+vif_cen <- vif(m6)
+
+vif_table <- data.frame(
+  Term = c(
+    "Education_c (vs. education)",
+    "Age_c (vs. age)",
+    "Male",
+    "I(Education_c^2) (vs. I(education^2))",
+    "I(Age_c^2) (vs. I(age^2))",
+    "Education_c:Male (vs. education:Male)",
+    "Age_c:Male (vs. age:Male)"
+  ),
+  `VIF (Uncentered)` = round(as.numeric(vif_unc), 2),
+  `VIF (Centered)` = round(as.numeric(vif_cen), 2),
+  check.names = FALSE
+)
+
+kable(
+  vif_table,
+  row.names = FALSE,
+  align = c("l", "c", "c"),
+  caption = "Comparison of Variance Inflation Factors (VIF) Before and After Mean-Centering Age and Education"
+)
+```
+
+Before centering, every term in the model exhibits severe structural multicollinearity, with VIFs ranging from $11.68$ to $37.04$ (well above the standard threshold of $5$ or $10$). After mean-centering `age` and `education`, all VIFs drop to between $1.00$ and $2.25$, confirming that collinearity between the linear, quadratic, and interaction terms is resolved.
+
+# Interpretation
+
+## Model Coefficients and 95% Confidence Intervals
+
+```{r}
+coef_mat <- summary(m6)$coefficients
+ci_mat <- confint(m6)
+
+interp_table <- data.frame(
+  Parameter = paste0("beta_", 0:7),
+  Term = c(
+    "Intercept (Female, Age 37.1, Edu 13.34)",
+    "Education_c (Female Education Slope at Mean)",
+    "Age_c (Female Age Slope at Mean)",
+    "Male (Male vs. Female at Mean Age & Edu)",
+    "I(Education_c^2) (Education Curvature)",
+    "I(Age_c^2) (Age Curvature)",
+    "Education_c:Male (Male - Female Edu Slope)",
+    "Age_c:Male (Male - Female Age Slope)"
+  ),
+  Estimate = round(coef_mat[, "Estimate"], 4),
+  `Std. Error` = round(coef_mat[, "Std. Error"], 4),
+  `95% CI (Log Scale)` = paste0("[", round(ci_mat[, 1], 4), ", ", round(ci_mat[, 2], 4), "]"),
+  `Approx. % Effect` = c(
+    paste0("$", round(exp(coef_mat[1, "Estimate"]), 2), " (Geom. Mean)"),
+    paste0("+", round((exp(coef_mat[2, "Estimate"]) - 1) * 100, 2), "% / yr"),
+    paste0("+", round((exp(coef_mat[3, "Estimate"]) - 1) * 100, 2), "% / yr"),
+    paste0("+", round((exp(coef_mat[4, "Estimate"]) - 1) * 100, 2), "%"),
+    "Accelerating return",
+    "Diminishing return",
+    paste0(round((exp(coef_mat[7, "Estimate"]) - 1) * 100, 2), "% / yr"),
+    paste0("+", round((exp(coef_mat[8, "Estimate"]) - 1) * 100, 2), "% / yr")
+  ),
+  `p-value` = format.pval(coef_mat[, "Pr(>|t|)"], digits = 3, eps = 2.2e-16),
+  check.names = FALSE
+)
+
+kable(
+  interp_table,
+  row.names = FALSE,
+  align = c("c", "l", "r", "r", "c", "c", "r"),
+  caption = "Final Model Parameter Estimates (beta_0 to beta_7), 95% Confidence Intervals, and Contextual Effects"
+)
+```
+
+With the fitted estimates substituted into the final model equation:
+$$\begin{aligned}
+\widehat{\log(\text{wages})} &= 2.6202 + 0.0568\,Education_c + 0.0164\,Age_c + 0.2218\,Male \\
+&\quad + 0.0016\,Education_c^2 - 0.0009\,Age_c^2 - 0.0186\,(Education_c \times Male) + 0.0069\,(Age_c \times Male)
+\end{aligned}$$
+
+Because the response is $\log(\text{wages})$, each coefficient $\hat{\beta}_j$ translates to an exact multiplicative change of $100 \times (e^{\hat{\beta}_j} - 1)\%$ in mean hourly wages when holding other predictors constant:
+
+1. **Baseline Wage ($\hat{\beta}_0 = 2.6202$, 95% CI: $[2.5986, 2.6418]$):** An average female worker in Ontario ($37.10$ years old with $13.34$ years of education, where $Education_c = 0, Age_c = 0, Male = 0$) has a predicted log-wage of $2.6202$, corresponding to a mean hourly wage of $e^{2.6202} = \$13.74$ (95% CI: $[\$13.44, \$14.04]$).
+2. **Returns to Education ($\hat{\beta}_1 = 0.0568$, $\hat{\beta}_4 = 0.0016$, $\hat{\beta}_6 = -0.0186$):**
+   * At the average education level ($13.34$ years), one additional year of schooling increases predicted hourly wages by $5.84\%$ for women ($\hat{\beta}_1 = 0.0568$, 95% CI: $[0.0508, 0.0628]$) compared to $3.89\%$ for men ($\hat{\beta}_1 + \hat{\beta}_6 = 0.0568 - 0.0186 = 0.0382$; interaction 95% CI: $[-0.0267, -0.0105]$).
+   * The positive quadratic term ($\hat{\beta}_4 = 0.0016$, 95% CI: $[0.0009, 0.0024]$) indicates slightly accelerating marginal returns at higher levels of education (such as university and postgraduate degrees).
+3. **Age Trending ($\hat{\beta}_2 = 0.0164$, $\hat{\beta}_5 = -0.00087$, $\hat{\beta}_7 = 0.0069$):**
+   * At the average age ($37.10$ years), an additional year of age raises hourly wages by $1.65\%$ for women ($\hat{\beta}_2 = 0.0164$, 95% CI: $[0.0150, 0.0178]$) vs $2.36\%$ for men ($\hat{\beta}_2 + \hat{\beta}_7 = 0.0164 + 0.0069 = 0.0233$; interaction 95% CI: $[0.0049, 0.0090]$).
+   * The negative quadratic term ($\hat{\beta}_5 = -0.00087$, 95% CI: $[-0.00095, -0.00079]$) captures diminishing marginal effects of age on wages: predicted wages peak around age $37.10 + \frac{0.0164}{2(0.000867)} \approx 46.6$ for women and $37.10 + \frac{0.0233}{2(0.000867)} \approx 50.6$ for men.
+4. **Gender Wage Gap ($\hat{\beta}_3 = 0.2218$, 95% CI: $[0.1974, 0.2461]$):** At the sample mean age and education ($Education_c = 0, Age_c = 0$), male workers earn an estimated $e^{0.2218} - 1 = 24.83\%$ more per hour (95% CI: $[21.82\%, 27.91\%]$) than female workers ($e^{2.6202 + 0.2218} = \$17.15$/hr vs. $\$13.74$/hr).
+5. **Primary Language:** Dropped during model selection ($F(2, 3977) = 0.2963, p = 0.7436$), indicating no statistically meaningful wage difference across English, French, and Other language speakers holding age, education, sex constant.
+
+## Mean Response Estimation vs. Individual Worker Prediction
+
+To exam the difference between estimating the mean response $E(Y_h) = X_h'\beta$ (with variance $s^2\{\hat{Y}_h\} = \text{MSE}\,X_h'(X'X)^{-1}X_h$) and predicting a single new worker's wage $Y_{h(\text{new})} = X_h'\beta + \epsilon_{h(\text{new})}$ (with variance $s^2\{\text{pred}\} = \text{MSE}(1 + X_h'(X'X)^{-1}X_h)$), we compares 95% confidence and prediction intervals for $40$-year-old Ontario workers with $16$ years of education.
+
+```{r}
+new_workers <- data.frame(
+  Profile = c("Female, Age 40, Edu 16 yrs", "Male, Age 40, Edu 16 yrs"),
+  Education_c = rep(16 - mean(wages$education), 2),
+  Age_c = rep(40 - mean(wages$age), 2),
+  Male = c(0, 1)
+)
+
+ci_log <- predict(m6, newdata = new_workers, interval = "confidence", level = 0.95)
+pi_log <- predict(m6, newdata = new_workers, interval = "prediction", level = 0.95)
+
+interval_tbl <- data.frame(
+  Profile = new_workers$Profile,
+  `Predicted Wage ($/hr)` = paste0("$", round(exp(ci_log[, "fit"]), 2)),
+  `95% CI: Mean Wage` = paste0("[$", round(exp(ci_log[, "lwr"]), 2), ", $", round(exp(ci_log[, "upr"]), 2), "]"),
+  `95% PI: Individual Wage` = paste0("[$", round(exp(pi_log[, "lwr"]), 2), ", $", round(exp(pi_log[, "upr"]), 2), "]"),
+  check.names = FALSE
+)
+
+kable(
+  interval_tbl,
+  row.names = FALSE,
+  align = c("l", "c", "c", "c"),
+  caption = "95% Confidence Intervals (Mean Response) vs. 95% Prediction Intervals (Individual Worker)"
+)
+```
+
+Because $n = 3,987$ is large, the group mean hourly wage for women is $\$16.83$/hr with 95% CI $[\$16.41, \$17.27]$, and $\$20.41$/hr with 95% CI $[\$19.90, \$20.93]$ for men, whereas the 95% prediction interval for an individual worker is much wider.
+
+## Answer to the Research Question and Limitations
+
+**Answer:** Hourly wages in Ontario in 1994 are strongly associated with **education**, **age**, and **sex**, which together explain $39.4\%$ of the variance in log-wages ($R_a^2 = 0.3938, F(7, 3979) = 371.0, p < 2.2 \times 10^{-16}$), whereas **primary language** shows no significant association. Higher levels of education are associated with higher wages, and the percentage return from education increases with education level. Women have a higher percentage return to education than men. Predicted wages increase with age before reaching a peak and then decline. At the average age and education level, men's predicted wages are 24.83% higher than women's.
+
+**Limitations:**
+
+* **Association Rather Than Causation:** Since the data were collected in 1994, our result only shows relationship between variables but not the cause and effect. Difference in wages across age groups may reflect not only the effect of age but also difference between generations.
+* **Omitted Variables:** There are many important wage determinants, such as occupation,full-time vs. part-time status, region, and actual years of work experience are not recorded in dataset.
+* **Historical Scope:** The data is collected from the labour market in 1994, it cannot reflect today's situation. 
